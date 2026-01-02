@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
@@ -19,6 +20,10 @@ namespace novideo_srgb
         private string _startupName;
         private RegistryKey _startupKey;
         private string _startupValue;
+
+        public event EventHandler StateChanged;
+
+        public bool IsClamped => Monitors.Any(x => x.Clamped);
 
         public MainViewModel()
         {
@@ -66,6 +71,10 @@ namespace novideo_srgb
 
         private void UpdateMonitors()
         {
+            foreach (var monitor in Monitors)
+            {
+                monitor.PropertyChanged -= Monitor_PropertyChanged;
+            }
             Monitors.Clear();
             List<XElement> config = null;
             if (File.Exists(_configPath))
@@ -103,6 +112,7 @@ namespace novideo_srgb
                     monitor = new MonitorData(this, number++, display, path, hdrActive, false);
                 }
 
+                monitor.PropertyChanged += Monitor_PropertyChanged;
                 Monitors.Add(monitor);
             }
 
@@ -110,6 +120,20 @@ namespace novideo_srgb
             {
                 monitor.ReapplyClamp();
             }
+            OnStateChanged();
+        }
+
+        private void Monitor_PropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(MonitorData.Clamped))
+            {
+                OnStateChanged();
+            }
+        }
+
+        private void OnStateChanged()
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public void OnDisplaySettingsChanged(object sender, EventArgs e)

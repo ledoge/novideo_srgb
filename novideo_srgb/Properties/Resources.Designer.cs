@@ -69,5 +69,25 @@ namespace novideo_srgb.Properties {
                 return ((System.Drawing.Icon)(obj));
             }
         }
+        
+        /// <summary>
+        ///   Looks up a localized resource of type System.Drawing.Icon similar to (Icon).
+        /// </summary>
+        internal static System.Drawing.Icon icon_active_light {
+            get {
+                object obj = ResourceManager.GetObject("icon_active_light", resourceCulture);
+                return ((System.Drawing.Icon)(obj));
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized resource of type System.Drawing.Icon similar to (Icon).
+        /// </summary>
+        internal static System.Drawing.Icon icon_active_dark {
+            get {
+                object obj = ResourceManager.GetObject("icon_active_dark", resourceCulture);
+                return ((System.Drawing.Icon)(obj));
+            }
+        }
     }
 }

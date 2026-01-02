@@ -1,6 +1,7 @@
 ﻿using Microsoft.Win32;
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.Linq;
 using System.Windows;
 using System.Windows.Forms;
@@ -12,6 +13,7 @@ namespace novideo_srgb
     public partial class MainWindow
     {
         private readonly MainViewModel _viewModel;
+        private NotifyIcon _notifyIcon;
 
         private ContextMenu _contextMenu;
 
@@ -26,8 +28,10 @@ namespace novideo_srgb
 
             InitializeComponent();
             _viewModel = (MainViewModel)DataContext;
+            _viewModel.StateChanged += ViewModel_StateChanged;
             SystemEvents.DisplaySettingsChanged += _viewModel.OnDisplaySettingsChanged;
             SystemEvents.PowerModeChanged += _viewModel.OnPowerModeChanged;
+            SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
 
             var args = Environment.GetCommandLineArgs().ToList();
             args.RemoveAt(0);
@@ -39,6 +43,7 @@ namespace novideo_srgb
             }
 
             InitializeTrayIcon();
+            UpdateIcon();
         }
 
         protected override void OnStateChanged(EventArgs e)
@@ -95,14 +100,14 @@ namespace novideo_srgb
 
         private void InitializeTrayIcon()
         {
-            var notifyIcon = new NotifyIcon
+            _notifyIcon = new NotifyIcon
             {
                 Text = "Novideo sRGB",
                 Icon = Properties.Resources.icon,
                 Visible = true
             };
 
-            notifyIcon.MouseDoubleClick +=
+            _notifyIcon.MouseDoubleClick +=
                 delegate
                 {
                     Show();
@@ -113,9 +118,65 @@ namespace novideo_srgb
 
             _contextMenu.Popup += delegate { UpdateContextMenu(); };
 
-            notifyIcon.ContextMenu = _contextMenu;
+            _notifyIcon.ContextMenu = _contextMenu;
 
-            Closed += delegate { notifyIcon.Dispose(); };
+            Closed += delegate { _notifyIcon.Dispose(); };
+        }
+
+        private void ViewModel_StateChanged(object sender, EventArgs e)
+        {
+            UpdateIcon();
+        }
+
+        private void SystemEvents_UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category == UserPreferenceCategory.General)
+            {
+                UpdateIcon();
+            }
+        }
+
+        private bool IsDarkTheme()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    var val = key?.GetValue("SystemUsesLightTheme");
+                    if (val is int i)
+                    {
+                        return i == 0;
+                    }
+                }
+            }
+            catch
+            {
+                // catch all exceptions
+            }
+            return false; // Default to light
+        }
+
+        private void UpdateIcon()
+        {
+            if (_notifyIcon == null) return;
+
+            if (_viewModel.IsClamped)
+            {
+                if (IsDarkTheme())
+                {
+                    _notifyIcon.Icon = Properties.Resources.icon_active_dark;
+                }
+                else
+                {
+                    _notifyIcon.Icon = Properties.Resources.icon_active_light;
+                }
+                _notifyIcon.Text = "Novideo sRGB (Active)";
+            }
+            else
+            {
+                _notifyIcon.Icon = Properties.Resources.icon;
+                _notifyIcon.Text = "Novideo sRGB (Inactive)";
+            }
         }
 
         private void UpdateContextMenu()
@@ -123,7 +184,7 @@ namespace novideo_srgb
             _contextMenu.MenuItems.Clear();
 
             foreach (var monitor in _viewModel.Monitors)
-            {
+            {   
                 var item = new MenuItem();
                 _contextMenu.MenuItems.Add(item);
                 item.Text = monitor.Name;
