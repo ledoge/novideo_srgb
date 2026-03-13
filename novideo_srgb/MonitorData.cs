@@ -155,7 +155,7 @@ namespace novideo_srgb
 
         private void HandleClampException(Exception e)
         {
-            MessageBox.Show(e.Message);
+            // MessageBox.Show(e.Message);
             _clamped = Novideo.IsColorSpaceConversionActive(_output);
             ClampSdr = _clamped;
             _viewModel.SaveConfig();
@@ -268,7 +268,7 @@ namespace novideo_srgb
             }
             catch (Exception e)
             {
-                MessageBox.Show(e.Message);
+                // MessageBox.Show(e.Message);
             }
         }
 
