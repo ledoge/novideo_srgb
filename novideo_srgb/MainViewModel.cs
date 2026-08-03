@@ -4,6 +4,8 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Threading;
 using System.Xml.Linq;
@@ -34,6 +36,7 @@ namespace novideo_srgb
         private DispatcherTimer _resumeFollowUpTimer;
         private int _consecutiveWatchdogFailures;
         private DateTime? _lastResumeUtc;
+        private int _watchdogRunning;
 
         public MainViewModel()
         {
@@ -99,7 +102,41 @@ namespace novideo_srgb
 
         private void OnWatchdogTick(object sender, EventArgs e)
         {
+            if (Interlocked.CompareExchange(ref _watchdogRunning, 1, 0) != 0)
+            {
+                return;
+            }
+
             var monitors = Monitors.ToList();
+            Task.Run(() =>
+            {
+                try
+                {
+                    var hadRecoverableFailure = RunWatchdogOnMonitors(monitors);
+                    System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (!hadRecoverableFailure)
+                        {
+                            _consecutiveWatchdogFailures = 0;
+                            return;
+                        }
+
+                        _consecutiveWatchdogFailures++;
+                        if (_consecutiveWatchdogFailures >= MaxFailuresBeforeRestart)
+                        {
+                            TryRestartApplication();
+                        }
+                    }));
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _watchdogRunning, 0);
+                }
+            });
+        }
+
+        private static bool RunWatchdogOnMonitors(IReadOnlyList<MonitorData> monitors)
+        {
             var hadRecoverableFailure = false;
 
             foreach (var monitor in monitors)
@@ -118,17 +155,7 @@ namespace novideo_srgb
                 }
             }
 
-            if (!hadRecoverableFailure)
-            {
-                _consecutiveWatchdogFailures = 0;
-                return;
-            }
-
-            _consecutiveWatchdogFailures++;
-            if (_consecutiveWatchdogFailures >= MaxFailuresBeforeRestart)
-            {
-                TryRestartApplication();
-            }
+            return hadRecoverableFailure;
         }
 
         private void TryRestartApplication()
@@ -182,7 +209,8 @@ namespace novideo_srgb
                 var hdrActive = hdrPaths.Contains(path);
                 var isActive = activePaths.Contains(path);
 
-                var settings = config?.FirstOrDefault(x => (string)x.Attribute("path") == path);
+                var settings = config?.FirstOrDefault(x =>
+                    string.Equals((string)x.Attribute("path"), path, StringComparison.OrdinalIgnoreCase));
                 MonitorData monitor;
                 if (settings != null)
                 {
@@ -206,10 +234,14 @@ namespace novideo_srgb
                 Monitors.Add(monitor);
             }
 
-            foreach (var monitor in Monitors)
+            var monitorsToReapply = Monitors.ToList();
+            Task.Run(() =>
             {
-                monitor.ReapplyClamp();
-            }
+                foreach (var monitor in monitorsToReapply)
+                {
+                    monitor.ReapplyClamp();
+                }
+            });
 
             _consecutiveWatchdogFailures = 0;
         }

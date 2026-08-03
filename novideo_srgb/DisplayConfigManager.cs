@@ -28,14 +28,14 @@ namespace novideo_srgb
 
         public static HashSet<string> GetActiveDisplayPaths()
         {
-            var result = new HashSet<string>();
+            var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             ForEachActiveDisplayPath(displayInfo => result.Add(displayInfo.monitorDevicePath));
             return result;
         }
 
         public static HashSet<string> GetHdrDisplayPaths()
         {
-            var result = new HashSet<string>();
+            var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             ForEachActiveDisplayPath(displayInfo =>
             {
                 var colorInfo = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO();

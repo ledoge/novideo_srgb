@@ -101,14 +101,16 @@ namespace novideo_srgb
             OnPropertyChanged(nameof(CanClamp));
         }
 
-        public void RefreshClampState()
+        public bool RefreshClampState()
         {
             try
             {
                 _clamped = Novideo.IsColorSpaceConversionActive(_output);
+                return true;
             }
             catch
             {
+                return false;
             }
         }
 
@@ -119,7 +121,11 @@ namespace novideo_srgb
                 return true;
             }
 
-            RefreshClampState();
+            if (!RefreshClampState())
+            {
+                return false;
+            }
+
             var desired = CanClamp && ClampSdr;
             return _clamped == desired;
         }
@@ -131,7 +137,11 @@ namespace novideo_srgb
                 return false;
             }
 
-            RefreshClampState();
+            if (!RefreshClampState())
+            {
+                return ClampSdr && CanClamp;
+            }
+
             return ClampSdr && CanClamp && !_clamped;
         }
 
@@ -346,7 +356,20 @@ namespace novideo_srgb
 
         private void OnPropertyChanged([CallerMemberName] string name = null)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+            var handler = PropertyChanged;
+            if (handler == null)
+            {
+                return;
+            }
+
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(new Action(() => handler(this, new PropertyChangedEventArgs(name))));
+                return;
+            }
+
+            handler(this, new PropertyChangedEventArgs(name));
         }
     }
 }
