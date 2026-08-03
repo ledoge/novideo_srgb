@@ -19,7 +19,7 @@ namespace novideo_srgb
     {
         public static readonly object ClampLock = new object();
 
-        public static void ExecuteWithRetry(Action action, int attempts = 3)
+        public static void ExecuteWithRetry(Action action, int attempts = 5)
         {
             Exception lastException = null;
             for (var attempt = 0; attempt < attempts; attempt++)
@@ -36,10 +36,18 @@ namespace novideo_srgb
                 catch (Exception e)
                 {
                     lastException = e;
-                    if (attempt < attempts - 1)
+                    if (attempt >= attempts - 1)
                     {
-                        Thread.Sleep(200 + attempt * 150);
+                        continue;
                     }
+
+                    var delayMs = 500 + attempt * 500;
+                    if (e is NvApiException nvApiException && nvApiException.IsTransientConfiguration)
+                    {
+                        delayMs = 1000 + attempt * 1000;
+                    }
+
+                    Thread.Sleep(delayMs);
                 }
             }
 

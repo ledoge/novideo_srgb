@@ -5,6 +5,7 @@ namespace novideo_srgb
     public class NvApiException : Exception
     {
         public const int NotSupported = -104;
+        public const int InvalidConfiguration = -180;
 
         public int ErrorCode { get; }
 
@@ -14,5 +15,7 @@ namespace novideo_srgb
         }
 
         public bool IsPermanent => ErrorCode == NotSupported;
+
+        public bool IsTransientConfiguration => ErrorCode == InvalidConfiguration;
     }
 }

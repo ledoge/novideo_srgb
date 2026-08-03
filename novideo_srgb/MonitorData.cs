@@ -24,7 +24,7 @@ namespace novideo_srgb
 
         private MainViewModel _viewModel;
 
-        public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr)
+        public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr, bool isActive)
         {
             _viewModel = viewModel;
             Number = number;
@@ -57,6 +57,7 @@ namespace novideo_srgb
             Path = path;
             ClampSdr = clampSdr;
             HdrActive = hdrActive;
+            IsActive = isActive;
 
             var coords = Edid.DisplayParameters.ChromaticityCoordinates;
             EdidColorSpace = new Colorimetry.ColorSpace
@@ -71,10 +72,10 @@ namespace novideo_srgb
             RefreshClampState();
         }
 
-        public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr, bool useIcc, string profilePath,
+        public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr, bool isActive, bool useIcc, string profilePath,
             bool calibrateGamma,
             int selectedGamma, double customGamma, double customPercentage, int target, bool disableOptimization) :
-            this(viewModel, number, display, path, hdrActive, clampSdr)
+            this(viewModel, number, display, path, hdrActive, clampSdr, isActive)
         {
             UseIcc = useIcc;
             ProfilePath = profilePath;
@@ -92,6 +93,13 @@ namespace novideo_srgb
         public string Path { get; }
         public bool ClampSdr { get; set; }
         public bool HdrActive { get; }
+        public bool IsActive { get; private set; }
+
+        public void SetActive(bool isActive)
+        {
+            IsActive = isActive;
+            OnPropertyChanged(nameof(CanClamp));
+        }
 
         public void RefreshClampState()
         {
@@ -106,6 +114,11 @@ namespace novideo_srgb
 
         public bool IsClampInSync()
         {
+            if (!IsActive)
+            {
+                return true;
+            }
+
             RefreshClampState();
             var desired = CanClamp && ClampSdr;
             return _clamped == desired;
@@ -113,12 +126,22 @@ namespace novideo_srgb
 
         public bool NeedsClampRecovery()
         {
+            if (!IsActive)
+            {
+                return false;
+            }
+
             RefreshClampState();
             return ClampSdr && CanClamp && !_clamped;
         }
 
         private void UpdateClamp(bool doClamp)
         {
+            if (!IsActive)
+            {
+                return;
+            }
+
             var currentlyActive = Novideo.IsColorSpaceConversionActive(_output);
             if (currentlyActive)
             {
@@ -197,6 +220,14 @@ namespace novideo_srgb
             {
                 lock (Novideo.ClampLock)
                 {
+                    if (!IsActive)
+                    {
+                        ClampSdr = value;
+                        _viewModel.SaveConfig();
+                        OnPropertyChanged();
+                        return;
+                    }
+
                     try
                     {
                         UpdateClamp(value);
@@ -216,6 +247,11 @@ namespace novideo_srgb
 
         public bool ReapplyClamp(bool userInitiated = false)
         {
+            if (!IsActive)
+            {
+                return true;
+            }
+
             lock (Novideo.ClampLock)
             {
                 try
@@ -235,7 +271,7 @@ namespace novideo_srgb
             }
         }
 
-        public bool CanClamp => !HdrActive && (UseEdid && !EdidColorSpace.Equals(TargetColorSpace) || UseIcc && ProfilePath != "");
+        public bool CanClamp => IsActive && !HdrActive && (UseEdid && !EdidColorSpace.Equals(TargetColorSpace) || UseIcc && ProfilePath != "");
 
         public string GPU => _output.PhysicalGPU.FullName;
 

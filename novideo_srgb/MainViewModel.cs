@@ -16,6 +16,8 @@ namespace novideo_srgb
     {
         private const int WatchdogIntervalSeconds = 30;
         private const int MaxFailuresBeforeRestart = 6;
+        private const int ResumeRefreshDelaySeconds = 5;
+        private const int ResumeFollowUpDelaySeconds = 15;
 
         public ObservableCollection<MonitorData> Monitors { get; }
 
@@ -28,7 +30,10 @@ namespace novideo_srgb
 
         private DispatcherTimer _watchdogTimer;
         private DispatcherTimer _displayDebounceTimer;
+        private DispatcherTimer _resumeRefreshTimer;
+        private DispatcherTimer _resumeFollowUpTimer;
         private int _consecutiveWatchdogFailures;
+        private DateTime? _lastResumeUtc;
 
         public MainViewModel()
         {
@@ -88,6 +93,8 @@ namespace novideo_srgb
         public void StopWatchdog()
         {
             _watchdogTimer?.Stop();
+            _resumeRefreshTimer?.Stop();
+            _resumeFollowUpTimer?.Stop();
         }
 
         private void OnWatchdogTick(object sender, EventArgs e)
@@ -164,6 +171,7 @@ namespace novideo_srgb
             }
 
             var hdrPaths = DisplayConfigManager.GetHdrDisplayPaths();
+            var activePaths = DisplayConfigManager.GetActiveDisplayPaths();
 
             var number = 1;
             foreach (var display in Display.GetDisplays())
@@ -172,6 +180,7 @@ namespace novideo_srgb
                 var path = displays.First(x => x.DisplayName == display.Name).DevicePath;
 
                 var hdrActive = hdrPaths.Contains(path);
+                var isActive = activePaths.Contains(path);
 
                 var settings = config?.FirstOrDefault(x => (string)x.Attribute("path") == path);
                 MonitorData monitor;
@@ -179,6 +188,7 @@ namespace novideo_srgb
                 {
                     monitor = new MonitorData(this, number++, display, path, hdrActive,
                         (bool)settings.Attribute("clamp_sdr"),
+                        isActive,
                         (bool)settings.Attribute("use_icc"),
                         (string)settings.Attribute("icc_path"),
                         (bool)settings.Attribute("calibrate_gamma"),
@@ -190,7 +200,7 @@ namespace novideo_srgb
                 }
                 else
                 {
-                    monitor = new MonitorData(this, number++, display, path, hdrActive, false);
+                    monitor = new MonitorData(this, number++, display, path, hdrActive, false, isActive);
                 }
 
                 Monitors.Add(monitor);
@@ -206,6 +216,14 @@ namespace novideo_srgb
 
         public void OnDisplaySettingsChanged(object sender, EventArgs e)
         {
+            var debounceMs = 500;
+            if (_lastResumeUtc.HasValue &&
+                DateTime.UtcNow - _lastResumeUtc.Value < TimeSpan.FromSeconds(30))
+            {
+                debounceMs = 5000;
+            }
+
+            _displayDebounceTimer.Interval = TimeSpan.FromMilliseconds(debounceMs);
             _displayDebounceTimer.Stop();
             _displayDebounceTimer.Start();
         }
@@ -219,7 +237,36 @@ namespace novideo_srgb
         public void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
             if (e.Mode != PowerModes.Resume) return;
-            OnDisplaySettingsChanged(null, null);
+            ScheduleResumeRefresh();
+        }
+
+        private void ScheduleResumeRefresh()
+        {
+            _lastResumeUtc = DateTime.UtcNow;
+            _resumeRefreshTimer?.Stop();
+            _resumeFollowUpTimer?.Stop();
+
+            _resumeRefreshTimer = new DispatcherTimer
+                { Interval = TimeSpan.FromSeconds(ResumeRefreshDelaySeconds) };
+            _resumeRefreshTimer.Tick += OnResumeRefreshTick;
+            _resumeRefreshTimer.Start();
+
+            _resumeFollowUpTimer = new DispatcherTimer
+                { Interval = TimeSpan.FromSeconds(ResumeFollowUpDelaySeconds) };
+            _resumeFollowUpTimer.Tick += OnResumeFollowUpTick;
+            _resumeFollowUpTimer.Start();
+        }
+
+        private void OnResumeRefreshTick(object sender, EventArgs e)
+        {
+            _resumeRefreshTimer.Stop();
+            UpdateMonitors();
+        }
+
+        private void OnResumeFollowUpTick(object sender, EventArgs e)
+        {
+            _resumeFollowUpTimer.Stop();
+            UpdateMonitors();
         }
 
         public void SaveConfig()
