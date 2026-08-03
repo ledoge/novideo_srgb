@@ -39,6 +39,7 @@ namespace novideo_srgb
             }
 
             InitializeTrayIcon();
+            _viewModel.StartWatchdog();
         }
 
         protected override void OnStateChanged(EventArgs e)
@@ -78,7 +79,7 @@ namespace novideo_srgb
             if (window.ChangedCalibration)
             {
                 _viewModel.SaveConfig();
-                monitor?.ReapplyClamp();
+                monitor?.ReapplyClamp(userInitiated: true);
             }
 
             if (window.ChangedDither)
@@ -115,7 +116,11 @@ namespace novideo_srgb
 
             notifyIcon.ContextMenu = _contextMenu;
 
-            Closed += delegate { notifyIcon.Dispose(); };
+            Closed += delegate
+            {
+                notifyIcon.Dispose();
+                _viewModel.StopWatchdog();
+            };
         }
 
         private void UpdateContextMenu()
@@ -149,7 +154,7 @@ namespace novideo_srgb
         {
             foreach (var monitor in _viewModel.Monitors)
             {
-                monitor.ReapplyClamp();
+                monitor.ReapplyClamp(userInitiated: true);
             }
         }
     }

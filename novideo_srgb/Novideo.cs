@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using EDIDParser;
 using Microsoft.Win32;
 using NvAPIWrapper.Display;
@@ -16,6 +17,43 @@ namespace novideo_srgb
 {
     public static class Novideo
     {
+        public static readonly object ClampLock = new object();
+
+        public static void ExecuteWithRetry(Action action, int attempts = 5)
+        {
+            Exception lastException = null;
+            for (var attempt = 0; attempt < attempts; attempt++)
+            {
+                try
+                {
+                    action();
+                    return;
+                }
+                catch (NvApiException e) when (e.IsPermanent)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    lastException = e;
+                    if (attempt >= attempts - 1)
+                    {
+                        continue;
+                    }
+
+                    var delayMs = 500 + attempt * 500;
+                    if (e is NvApiException nvApiException && nvApiException.IsTransientConfiguration)
+                    {
+                        delayMs = 1000 + attempt * 1000;
+                    }
+
+                    Thread.Sleep(delayMs);
+                }
+            }
+
+            throw lastException;
+        }
+
         /*
         observed pipeline: content degamma -> content to srgb -> srgb to monitor -> matrix2 -> matrix1 -> monitor gamma
         in hardware all the matrix stuff is done with a single matrix, i.e. these four multiplied together
@@ -111,7 +149,7 @@ namespace novideo_srgb
             var status = NvAPI_GPU_GetColorSpaceConversion(displayId, ref csc);
             if (status != 0)
             {
-                throw new Exception("NvAPI_GPU_GetColorSpaceConversion failed with error code " + status);
+                throw new NvApiException("NvAPI_GPU_GetColorSpaceConversion failed with error code " + status, status);
             }
 
             var result = new ColorSpaceConversion
@@ -178,7 +216,7 @@ namespace novideo_srgb
             var status = NvAPI_GPU_SetColorSpaceConversion(displayId, ref csc);
             if (status != 0)
             {
-                throw new Exception("NvAPI_GPU_SetColorSpaceConversion failed with error code " + status);
+                throw new NvApiException("NvAPI_GPU_SetColorSpaceConversion failed with error code " + status, status);
             }
         }
 
@@ -276,7 +314,7 @@ namespace novideo_srgb
                 var status = NvAPI_GPU_SetColorSpaceConversion(displayId, ref csc);
                 if (status != 0)
                 {
-                    throw new Exception("NvAPI_GPU_SetColorSpaceConversion failed with error code " + status);
+                    throw new NvApiException("NvAPI_GPU_SetColorSpaceConversion failed with error code " + status, status);
                 }
             }
         }
@@ -341,7 +379,7 @@ namespace novideo_srgb
                 ref dither);
             if (status != 0)
             {
-                throw new Exception("NvAPI_GPU_GetDitherControl failed with error code " + status);
+                throw new NvApiException("NvAPI_GPU_GetDitherControl failed with error code " + status, status);
             }
 
             return dither.ditherControl;
@@ -352,7 +390,7 @@ namespace novideo_srgb
             var status = NvAPI_GPU_SetDitherControl(output.PhysicalGPU.GPUId, (uint)output.OutputId, state, bits, mode);
             if (status != 0)
             {
-                throw new Exception("NvAPI_GPU_SetDitherControl failed with error code " + status);
+                throw new NvApiException("NvAPI_GPU_SetDitherControl failed with error code " + status, status);
             }
         }
 

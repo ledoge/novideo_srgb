@@ -24,7 +24,7 @@ namespace novideo_srgb
 
         private MainViewModel _viewModel;
 
-        public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr)
+        public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr, bool isActive)
         {
             _viewModel = viewModel;
             Number = number;
@@ -57,6 +57,7 @@ namespace novideo_srgb
             Path = path;
             ClampSdr = clampSdr;
             HdrActive = hdrActive;
+            IsActive = isActive;
 
             var coords = Edid.DisplayParameters.ChromaticityCoordinates;
             EdidColorSpace = new Colorimetry.ColorSpace
@@ -68,20 +69,20 @@ namespace novideo_srgb
             };
 
             _dither = Novideo.GetDitherControl(_output);
-            _clamped = Novideo.IsColorSpaceConversionActive(_output);
+            RefreshClampState();
 
             ProfilePath = "";
             CustomGamma = 2.2;
             CustomPercentage = 100;
         }
 
-        public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr, bool useIcc, string profilePath,
+        public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr, bool isActive, bool useIcc, string profilePath,
             bool calibrateGamma,
             int selectedGamma, double customGamma, double customPercentage, int target, bool disableOptimization) :
-            this(viewModel, number, display, path, hdrActive, clampSdr)
+            this(viewModel, number, display, path, hdrActive, clampSdr, isActive)
         {
             UseIcc = useIcc;
-            ProfilePath = profilePath;
+            ProfilePath = profilePath ?? "";
             CalibrateGamma = calibrateGamma;
             SelectedGamma = selectedGamma;
             CustomGamma = customGamma;
@@ -96,19 +97,80 @@ namespace novideo_srgb
         public string Path { get; }
         public bool ClampSdr { get; set; }
         public bool HdrActive { get; }
+        public bool IsActive { get; private set; }
+
+        public void SetActive(bool isActive)
+        {
+            IsActive = isActive;
+            OnPropertyChanged(nameof(CanClamp));
+        }
+
+        public bool RefreshClampState()
+        {
+            try
+            {
+                _clamped = Novideo.IsColorSpaceConversionActive(_output);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool IsClampInSync()
+        {
+            if (!IsActive)
+            {
+                return true;
+            }
+
+            if (!RefreshClampState())
+            {
+                return false;
+            }
+
+            var desired = CanClamp && ClampSdr;
+            return _clamped == desired;
+        }
+
+        public bool NeedsClampRecovery()
+        {
+            if (!IsActive)
+            {
+                return false;
+            }
+
+            if (!RefreshClampState())
+            {
+                return ClampSdr && CanClamp;
+            }
+
+            return ClampSdr && CanClamp && !_clamped;
+        }
 
         private void UpdateClamp(bool doClamp)
         {
-            if (_clamped)
+            if (!IsActive)
             {
-                Novideo.DisableColorSpaceConversion(_output);
+                return;
+            }
+
+            var currentlyActive = Novideo.IsColorSpaceConversionActive(_output);
+            if (currentlyActive)
+            {
+                Novideo.ExecuteWithRetry(() => Novideo.DisableColorSpaceConversion(_output));
             }
 
             if (!doClamp) return;
 
-            if (_clamped) Thread.Sleep(100);
+            if (currentlyActive) Thread.Sleep(100);
+
             if (UseEdid)
-                Novideo.SetColorSpaceConversion(_output, Colorimetry.RGBToRGB(TargetColorSpace, EdidColorSpace));
+            {
+                Novideo.ExecuteWithRetry(() =>
+                    Novideo.SetColorSpaceConversion(_output, Colorimetry.RGBToRGB(TargetColorSpace, EdidColorSpace)));
+            }
             else if (UseIcc)
             {
                 var profile = ICCMatrixProfile.FromFile(ProfilePath);
@@ -144,62 +206,86 @@ namespace novideo_srgb
                             throw new NotSupportedException("Unsupported gamma type " + SelectedGamma);
                     }
 
-                    Novideo.SetColorSpaceConversion(_output, profile, TargetColorSpace, gamma, DisableOptimization);
+                    Novideo.ExecuteWithRetry(() =>
+                        Novideo.SetColorSpaceConversion(_output, profile, TargetColorSpace, gamma, DisableOptimization));
                 }
                 else
                 {
-                    Novideo.SetColorSpaceConversion(_output, profile, TargetColorSpace);
+                    Novideo.ExecuteWithRetry(() =>
+                        Novideo.SetColorSpaceConversion(_output, profile, TargetColorSpace));
                 }
             }
         }
 
-        private void HandleClampException(Exception e)
+        private void HandleClampException(Exception e, bool userInitiated)
         {
-            MessageBox.Show(e.Message);
-            _clamped = Novideo.IsColorSpaceConversionActive(_output);
-            ClampSdr = _clamped;
-            _viewModel.SaveConfig();
+            RefreshClampState();
             OnPropertyChanged(nameof(Clamped));
+
+            if (userInitiated)
+            {
+                MessageBox.Show(e.Message);
+            }
         }
-        
+
         public bool Clamped
         {
             set
             {
+                lock (Novideo.ClampLock)
+                {
+                    if (!IsActive)
+                    {
+                        ClampSdr = value;
+                        _viewModel.SaveConfig();
+                        OnPropertyChanged();
+                        return;
+                    }
+
+                    try
+                    {
+                        UpdateClamp(value);
+                        ClampSdr = value;
+                        _clamped = value;
+                        _viewModel.SaveConfig();
+                        OnPropertyChanged();
+                    }
+                    catch (Exception e)
+                    {
+                        HandleClampException(e, userInitiated: true);
+                    }
+                }
+            }
+            get => ClampSdr;
+        }
+
+        public bool ReapplyClamp(bool userInitiated = false)
+        {
+            if (!IsActive)
+            {
+                return true;
+            }
+
+            lock (Novideo.ClampLock)
+            {
                 try
                 {
-                    UpdateClamp(value);
-                    ClampSdr = value;
-                    _viewModel.SaveConfig();
+                    var clamped = CanClamp && ClampSdr;
+                    UpdateClamp(clamped);
+                    _clamped = clamped;
+                    OnPropertyChanged(nameof(CanClamp));
+                    OnPropertyChanged(nameof(Clamped));
+                    return true;
                 }
                 catch (Exception e)
                 {
-                    HandleClampException(e);
-                    return;
+                    HandleClampException(e, userInitiated);
+                    return false;
                 }
-
-                _clamped = value;
-                OnPropertyChanged();
-            }
-            get => _clamped;
-        }
-
-        public void ReapplyClamp()
-        {
-            try
-            {
-                var clamped = CanClamp && ClampSdr;
-                UpdateClamp(clamped);
-                _clamped = clamped;
-                OnPropertyChanged(nameof(CanClamp));
-            }
-            catch (Exception e)
-            {
-                HandleClampException(e);
             }
         }
 
-        public bool CanClamp => !HdrActive && (UseEdid && !EdidColorSpace.Equals(TargetColorSpace) || UseIcc && ProfilePath != "");
+        public bool CanClamp => IsActive && !HdrActive && (UseEdid && !EdidColorSpace.Equals(TargetColorSpace) || UseIcc && ProfilePath != "");
 
         public string GPU => _output.PhysicalGPU.FullName;
 
@@ -274,7 +360,20 @@ namespace novideo_srgb
 
         private void OnPropertyChanged([CallerMemberName] string name = null)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+            var handler = PropertyChanged;
+            if (handler == null)
+            {
+                return;
+            }
+
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(new Action(() => handler(this, new PropertyChangedEventArgs(name))));
+                return;
+            }
+
+            handler(this, new PropertyChangedEventArgs(name));
         }
     }
 }
