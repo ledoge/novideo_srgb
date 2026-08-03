@@ -70,6 +70,10 @@ namespace novideo_srgb
 
             _dither = Novideo.GetDitherControl(_output);
             RefreshClampState();
+
+            ProfilePath = "";
+            CustomGamma = 2.2;
+            CustomPercentage = 100;
         }
 
         public MonitorData(MainViewModel viewModel, int number, Display display, string path, bool hdrActive, bool clampSdr, bool isActive, bool useIcc, string profilePath,
@@ -78,7 +82,7 @@ namespace novideo_srgb
             this(viewModel, number, display, path, hdrActive, clampSdr, isActive)
         {
             UseIcc = useIcc;
-            ProfilePath = profilePath;
+            ProfilePath = profilePath ?? "";
             CalibrateGamma = calibrateGamma;
             SelectedGamma = selectedGamma;
             CustomGamma = customGamma;
