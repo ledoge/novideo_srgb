@@ -130,7 +130,8 @@
   <ItemGroup>
     <Compile Include="Matrix.cs" />
     <Compile Include="ICCMatrixProfile.cs" />
-    <Compile Include="MonitorData.cs" />
+    <Compile Include="NvApiException.cs" />
+    <Compile Include="RestartGuard.cs" />
     <Compile Include="Novideo.cs" />
     <Compile Include="AdvancedWindow.xaml.cs">
       <DependentUpon>AdvancedWindow.xaml</DependentUpon>

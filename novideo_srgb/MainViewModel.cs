@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using System.Windows.Threading;
 using System.Xml.Linq;
 using Microsoft.Win32;
 using NvAPIWrapper.Display;
@@ -12,23 +14,35 @@ namespace novideo_srgb
 {
     public class MainViewModel
     {
+        private const int WatchdogIntervalSeconds = 30;
+        private const int MaxFailuresBeforeRestart = 6;
+
         public ObservableCollection<MonitorData> Monitors { get; }
 
-        private string _configPath;
+        private readonly string _configPath;
+        private readonly string _restartGuardPath;
 
-        private string _startupName;
-        private RegistryKey _startupKey;
-        private string _startupValue;
+        private readonly string _startupName;
+        private readonly RegistryKey _startupKey;
+        private readonly string _startupValue;
+
+        private DispatcherTimer _watchdogTimer;
+        private DispatcherTimer _displayDebounceTimer;
+        private int _consecutiveWatchdogFailures;
 
         public MainViewModel()
         {
             Monitors = new ObservableCollection<MonitorData>();
             _configPath = AppDomain.CurrentDomain.BaseDirectory + "config.xml";
+            _restartGuardPath = AppDomain.CurrentDomain.BaseDirectory + "restart_guard.txt";
 
             _startupName = "novideo_srgb";
             _startupKey = Registry.CurrentUser.OpenSubKey
                 ("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true);
             _startupValue = Application.ExecutablePath + " -minimize";
+
+            _displayDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _displayDebounceTimer.Tick += OnDisplayDebounceTick;
 
             UpdateMonitors();
         }
@@ -62,6 +76,82 @@ namespace novideo_srgb
                     _startupKey.DeleteValue(_startupName);
                 }
             }
+        }
+
+        public void StartWatchdog()
+        {
+            _watchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(WatchdogIntervalSeconds) };
+            _watchdogTimer.Tick += OnWatchdogTick;
+            _watchdogTimer.Start();
+        }
+
+        public void StopWatchdog()
+        {
+            _watchdogTimer?.Stop();
+        }
+
+        private void OnWatchdogTick(object sender, EventArgs e)
+        {
+            var monitors = Monitors.ToList();
+            var hadRecoverableFailure = false;
+
+            foreach (var monitor in monitors)
+            {
+                if (monitor.IsClampInSync())
+                {
+                    continue;
+                }
+
+                if (!monitor.ReapplyClamp())
+                {
+                    if (monitor.NeedsClampRecovery())
+                    {
+                        hadRecoverableFailure = true;
+                    }
+                }
+            }
+
+            if (!hadRecoverableFailure)
+            {
+                _consecutiveWatchdogFailures = 0;
+                return;
+            }
+
+            _consecutiveWatchdogFailures++;
+            if (_consecutiveWatchdogFailures >= MaxFailuresBeforeRestart)
+            {
+                TryRestartApplication();
+            }
+        }
+
+        private void TryRestartApplication()
+        {
+            _consecutiveWatchdogFailures = 0;
+
+            if (!HasRecoverableClampFailure())
+            {
+                return;
+            }
+
+            if (!RestartGuard.TryRecordRestart(_restartGuardPath))
+            {
+                MessageBox.Show(
+                    "Unable to restore color space clamping after multiple attempts. " +
+                    "Automatic restart has been paused to avoid a restart loop. " +
+                    "Please check your display configuration or restart the application manually.");
+                return;
+            }
+
+            var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            var argumentString = string.Join(" ", args.Select(arg => arg.Contains(" ") ? "\"" + arg + "\"" : arg));
+
+            Process.Start(Application.ExecutablePath, argumentString);
+            System.Windows.Application.Current.Shutdown();
+        }
+
+        private bool HasRecoverableClampFailure()
+        {
+            return Monitors.Any(monitor => monitor.NeedsClampRecovery());
         }
 
         private void UpdateMonitors()
@@ -110,10 +200,19 @@ namespace novideo_srgb
             {
                 monitor.ReapplyClamp();
             }
+
+            _consecutiveWatchdogFailures = 0;
         }
 
         public void OnDisplaySettingsChanged(object sender, EventArgs e)
         {
+            _displayDebounceTimer.Stop();
+            _displayDebounceTimer.Start();
+        }
+
+        private void OnDisplayDebounceTick(object sender, EventArgs e)
+        {
+            _displayDebounceTimer.Stop();
             UpdateMonitors();
         }
 
